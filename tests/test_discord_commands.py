@@ -76,7 +76,8 @@ def test_tree_declares_manage_guild_and_guild_only(command_app):
     _, client, _ = command_app
     assert {group.name for group in client.tree.get_commands()} == {
         "protection", "protection-channels", "exempt-role", "moderation-mode",
-        "detection-notifications", "detection-channel", "unconfirmed", "blocked-phrase",
+        "detection-notifications", "detection-channel", "unconfirmed", "blocked-phrase", "cleanup-audio",
+        "audio-formats",
     }
     assert all(group.default_permissions.manage_guild and group.guild_only
                for group in client.tree.get_commands())
@@ -85,6 +86,76 @@ def test_tree_declares_manage_guild_and_guild_only(command_app):
     assert client.intents.message_content
     assert not client.intents.members
     assert not client.intents.presences
+
+
+def test_audio_format_configurator_saves_only_on_authorized_save(command_app):
+    app, client, guild = command_app
+    denied = Interaction(guild, permitted=False)
+    invoke(client, "audio-formats", "configure", denied)
+    assert "Manage Server" in denied.response.messages[-1][0]
+    dm = Interaction(None)
+    invoke(client, "audio-formats", "configure", dm)
+    assert "server" in dm.response.messages[-1][0]
+
+    opened = Interaction(guild)
+    invoke(client, "audio-formats", "configure", opened)
+    view = opened.response.messages[-1][1]["view"]
+    assert len(view.selector.options) == 6
+    assert all(option.default for option in view.selector.options)
+    assert {option.value for option in view.selector.options} == {
+        "mp3", "wav", "flac", "opus", "ogg-vorbis", "m4a"
+    }
+    view.selector._values = ["mp3", "wav"]
+    selected = Interaction(guild)
+    asyncio.run(view.select_formats(selected))
+    assert selected.response.edits[-1]["view"] is view
+    assert {option.value for option in view.selector.options if option.default} == {"mp3", "wav"}
+    assert app.database.protection_for(1, app.config)["excluded_audio_formats"] == ()
+    stranger = Interaction(guild, user_id=101)
+    asyncio.run(view.save(stranger))
+    assert "Only the moderator" in stranger.response.messages[-1][0]
+    lost = Interaction(guild, permitted=False)
+    asyncio.run(view.save(lost))
+    assert "Manage Server" in lost.response.messages[-1][0]
+    saved = Interaction(guild)
+    asyncio.run(view.save(saved))
+    assert saved.response.edits[-1]["view"] is None
+    assert app.database.protection_for(1, app.config)["excluded_audio_formats"] == (
+        "flac", "opus", "ogg-vorbis", "m4a"
+    )
+    assert app.discord._historical_cleanups == {}
+    assert "Audio format protection updated" in saved.response.edits[-1]["embed"].description
+    status = Interaction(guild)
+    invoke(client, "audio-formats", "status", status)
+    fields = {field.name: field.value for field in status.response.messages[-1][1]["embed"].fields}
+    assert fields["Protected"] == "MP3 · WAV"
+    assert "Ogg Opus" in fields["Excluded"]
+
+
+def test_audio_format_cancel_empty_selection_and_timeout_do_not_persist(command_app):
+    app, client, guild = command_app
+    opened = Interaction(guild)
+    invoke(client, "audio-formats", "configure", opened)
+    view = opened.response.messages[-1][1]["view"]
+    view.selector._values = []
+    asyncio.run(view.select_formats(Interaction(guild)))
+    empty = Interaction(guild)
+    asyncio.run(view.save(empty))
+    assert "At least one audio format" in empty.response.messages[-1][0]
+    assert app.database.protection_for(1, app.config)["excluded_audio_formats"] == ()
+    cancelled = Interaction(guild)
+    asyncio.run(view.cancel(cancelled))
+    assert cancelled.response.edits[-1]["embed"].fields[0].value == (
+        "MP3 · WAV · FLAC · Ogg Opus · Ogg Vorbis · M4A"
+    )
+    assert app.database.protection_for(1, app.config)["excluded_audio_formats"] == ()
+    second = Interaction(guild)
+    invoke(client, "audio-formats", "configure", second)
+    expiring = second.response.messages[-1][1]["view"]
+    expiring.pending = ("mp3",)
+    asyncio.run(expiring.on_timeout())
+    assert all(child.disabled for child in expiring.children)
+    assert app.database.protection_for(1, app.config)["excluded_audio_formats"] == ()
 
 
 def test_command_tree_syncs_during_client_setup(command_app):
@@ -237,7 +308,8 @@ def test_auto_delete_confirmation_binding_cancel_and_stale_config(command_app):
     assert confirmed.response.edits[-1]["view"] is None
     assert settings(app) == {"enabled": False, "channel_ids": (11,), "notifications_enabled": True,
                              "detection_channel_id": 13, "exempt_role_ids": (70,),
-                             "unresolved_action": "report", "moderation_mode": "auto_delete"}
+                             "unresolved_action": "report", "moderation_mode": "auto_delete",
+                             "excluded_audio_formats": ()}
     app.database.save_protection(1, False, [11], True, 13, (70,), "report", "warn_only")
     second = Interaction(guild)
     invoke(client, "moderation-mode", "auto-delete", second)

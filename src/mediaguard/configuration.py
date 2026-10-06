@@ -2,16 +2,40 @@ import sqlite3
 import uuid
 
 from .embed_phrases import normalize
+from .attachments import Status
 
 
 PROTECTION_FIELDS = {"guild_id", "enabled", "channel_ids", "notifications_enabled",
                      "detection_channel_id", "exempt_role_ids", "unresolved_action", "moderation_mode"}
 UNRESOLVED_ACTIONS = {"allow", "report"}
 MODERATION_MODES = {"warn_only", "auto_delete"}
+AUDIO_FORMATS = {"mp3": "MP3", "wav": "WAV", "flac": "FLAC", "opus": "Ogg Opus",
+                 "ogg-vorbis": "Ogg Vorbis", "m4a": "M4A"}
 
 
 class ConfigurationError(ValueError):
     pass
+
+
+def enabled_audio_formats(settings):
+    excluded = set(settings.get("excluded_audio_formats", ()))
+    return tuple(media_type for media_type in AUDIO_FORMATS if media_type not in excluded)
+
+
+def actionable_match(result, settings):
+    return (result.status is Status.MATCH
+            and (result.media_type is None or result.media_type in enabled_audio_formats(settings)))
+
+
+def save_audio_formats(database, config, guild_id, enabled):
+    if (not isinstance(enabled, (list, tuple, set)) or not enabled
+            or any(not isinstance(item, str) or item not in AUDIO_FORMATS for item in enabled)
+            or len(enabled) != len(set(enabled))):
+        raise ConfigurationError("At least one valid audio format must remain protected.")
+    excluded = tuple(media_type for media_type in AUDIO_FORMATS if media_type not in enabled)
+    with database.mutation_lock:
+        database.save_audio_exclusions(guild_id, excluded, config)
+        return database.protection_for(guild_id, config)
 
 
 def discord_id(value):

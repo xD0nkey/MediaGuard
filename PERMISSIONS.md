@@ -29,6 +29,8 @@ MediaGuard needs View Channel to monitor messages in protected channels. **Auto 
 
 Administrative slash commands require the **invoking user** to have **Manage Server** (Manage Guild). MediaGuard checks this permission when each command runs. This is not a Manage Server permission requirement for the bot.
 
+Historical audio cleanup needs effective **View Channel** and **Read Message History** in text channels and threads, including accessible forum posts and archived threads. Private threads must also be accessible to the bot; enumerating all private archived threads requires **Manage Threads**. Deleting a matched message after final confirmation requires effective **Manage Messages** in its exact channel or thread. Inaccessible histories are skipped.
+
 ## Gateway intents
 
 MediaGuard enables the Guilds and Guild Messages intents and requires **Message Content** to inspect message content and attachments. Enable Message Content Intent for the bot in the Discord Developer Portal. Server Members and Presence intents are not enabled or required.

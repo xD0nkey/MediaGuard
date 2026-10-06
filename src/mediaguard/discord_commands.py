@@ -3,6 +3,8 @@ from discord import app_commands
 
 from .configuration import (ConfigurationError, change_protection, delete_phrase,
                             phrase_by_text, save_phrase, set_phrase_enabled)
+from .cleanup_commands import register_cleanup_commands
+from .audio_format_commands import register_audio_format_commands
 
 
 async def _send(interaction, content, *, view=None):
@@ -159,6 +161,9 @@ def register_commands(tree, service):
                                            guild_only=True, default_permissions=permissions)
         tree.add_command(command_group)
         return command_group
+
+    register_cleanup_commands(group("cleanup-audio", "Review and confirm historical audio cleanup"), service)
+    register_audio_format_commands(group("audio-formats", "Choose protected audio formats"), service)
 
     protection = group("protection", "Configure MediaGuard message protection")
 

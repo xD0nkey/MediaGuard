@@ -22,6 +22,7 @@ MIGRATIONS = [
     (8, "ALTER TABLE guild_protection ADD COLUMN exempt_role_ids TEXT NOT NULL DEFAULT '[]'"),
     (9, "ALTER TABLE guild_protection ADD COLUMN unresolved_action TEXT NOT NULL DEFAULT 'allow'"),
     (10, "ALTER TABLE guild_protection ADD COLUMN moderation_mode TEXT NOT NULL DEFAULT 'auto_delete'"),
+    (11, "ALTER TABLE guild_protection ADD COLUMN excluded_audio_formats TEXT NOT NULL DEFAULT '[]'"),
 ]
 
 
@@ -46,7 +47,8 @@ class Database:
                     connection.execute(sql)
                     connection.execute("INSERT INTO schema_migrations VALUES (?, datetime('now'))", (version,))
             columns = {row[1] for row in connection.execute("PRAGMA table_info(guild_protection)")}
-            for version, column in ((8, "exempt_role_ids"), (9, "unresolved_action"), (10, "moderation_mode")):
+            for version, column in ((8, "exempt_role_ids"), (9, "unresolved_action"), (10, "moderation_mode"),
+                                    (11, "excluded_audio_formats")):
                 if column not in columns:
                     connection.execute(next(sql for migration, sql in MIGRATIONS if migration == version))
 
@@ -62,7 +64,8 @@ class Database:
         with self.connect() as connection:
             row = connection.execute(
                 "SELECT enabled, channel_ids, notifications_enabled, detection_channel_id, exempt_role_ids, "
-                "unresolved_action, moderation_mode FROM guild_protection WHERE guild_id=?",
+                "unresolved_action, moderation_mode, excluded_audio_formats "
+                "FROM guild_protection WHERE guild_id=?",
                 (str(guild_id),),
             ).fetchone()
         if row:
@@ -70,11 +73,28 @@ class Database:
                     "notifications_enabled": bool(row[2]),
                     "detection_channel_id": int(row[3]) if row[3] else None,
                     "exempt_role_ids": tuple(json.loads(row[4])), "unresolved_action": row[5],
-                    "moderation_mode": row[6]}
+                    "moderation_mode": row[6],
+                    "excluded_audio_formats": tuple(json.loads(row[7]))}
         return {"enabled": config.protection_enabled, "channel_ids": config.protected_channel_ids,
                 "notifications_enabled": config.notifications_enabled,
                 "detection_channel_id": config.detection_channel_id, "exempt_role_ids": (),
-                "unresolved_action": "allow", "moderation_mode": config.moderation_mode}
+                "unresolved_action": "allow", "moderation_mode": config.moderation_mode,
+                "excluded_audio_formats": ()}
+
+    def save_audio_exclusions(self, guild_id, excluded, config):
+        with self.connect() as connection:
+            connection.execute(
+                """INSERT INTO guild_protection
+                (guild_id, enabled, channel_ids, notifications_enabled, detection_channel_id,
+                exempt_role_ids, unresolved_action, moderation_mode, excluded_audio_formats, updated_at)
+                VALUES (?, ?, ?, ?, ?, '[]', 'allow', ?, ?, ?)
+                ON CONFLICT(guild_id) DO UPDATE SET
+                excluded_audio_formats=excluded.excluded_audio_formats, updated_at=excluded.updated_at""",
+                (str(guild_id), int(config.protection_enabled), json.dumps(config.protected_channel_ids),
+                 int(config.notifications_enabled),
+                 str(config.detection_channel_id) if config.detection_channel_id else None,
+                 config.moderation_mode, json.dumps(excluded), datetime.now(timezone.utc).isoformat()),
+            )
 
     def save_protection(self, guild_id, enabled, channel_ids, notifications_enabled, detection_channel_id,
                         exempt_role_ids=(), unresolved_action="allow", moderation_mode="auto_delete"):

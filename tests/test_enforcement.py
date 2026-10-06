@@ -9,11 +9,47 @@ from fastapi.testclient import TestClient
 from mediaguard.api import create_app
 from mediaguard.attachments import Status
 from mediaguard.config import Config, load
+from mediaguard.configuration import save_audio_formats
 from mediaguard.detection_notice import blocked_audio_embed
 from mediaguard.runtime import Runtime
 from mediaguard.discord_service import make_client
 
-from test_inspection import MP3, WAV, attachment
+from test_inspection import MP3, OPUS, WAV, attachment
+
+
+@pytest.mark.parametrize("mode", ["warn_only", "auto_delete"])
+def test_disabled_detected_format_does_not_enforce_or_notify(tmp_path, mode):
+    destination = Channel(40)
+    runtime = setup(tmp_path, notifications=True, detection_channel_id=40)
+    runtime.database.save_protection(1, True, [], True, 40, (), "allow", mode)
+    save_audio_formats(runtime.database, runtime.config, 1, ["mp3"])
+    disabled = Message(attachment("misleading.mp3", OPUS), detection_channel=destination)
+    result, = handle(runtime, disabled)
+    assert (result.status, result.media_type) == (Status.MATCH, "opus")
+    assert disabled.deletes == 0
+    assert destination.sent == []
+    enabled = Message(attachment("misleading.ogg", MP3), detection_channel=destination, message_id=31)
+    result, = handle(runtime, enabled)
+    assert (result.status, result.media_type) == (Status.MATCH, "mp3")
+    assert enabled.deletes == (1 if mode == "auto_delete" else 0)
+    assert len(destination.sent) == 1
+
+
+def test_disabled_audio_keeps_unresolved_and_phrase_behavior(tmp_path):
+    destination = Channel(40)
+    runtime = setup(tmp_path, notifications=True, detection_channel_id=40)
+    runtime.database.save_protection(1, True, [], True, 40, (), "report")
+    save_audio_formats(runtime.database, runtime.config, 1, ["mp3"])
+    unresolved = Message(attachment("song.opus", None, size=100), detection_channel=destination)
+    assert handle(runtime, unresolved)[0].status is Status.UNAVAILABLE
+    assert len(destination.sent) == 1
+    runtime.database.create_embed_rule(1, "a" * 32, "Block", "blocked phrase", "blocked phrase", True)
+    phrase = Message(attachment("song.opus", OPUS), detection_channel=destination, message_id=32)
+    phrase.embeds = [discord.Embed(title="blocked phrase")]
+    handle(runtime, phrase)
+    assert phrase.deletes == 1
+    assert len(destination.sent) == 2
+    assert destination.sent[-1]["embed"].title == "Blocked embed phrase"
 
 
 class Channel:

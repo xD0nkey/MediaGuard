@@ -40,8 +40,13 @@ Commands are available in servers to members with **Manage Server** permission. 
 | `/blocked-phrase enable <phrase>` | Enables an existing blocked phrase. |
 | `/blocked-phrase disable <phrase>` | Disables an existing blocked phrase without removing it. |
 | `/blocked-phrase list` | Shows the configured phrases and whether each is enabled. |
+| `/audio-formats configure` | Selects which detected audio formats are protected for live moderation and future historical scans. Changes apply only after Save. |
+| `/audio-formats status` | Shows protected and excluded audio formats. |
+| `/cleanup-audio scan` | Scans accessible text channels and active or archived threads, including forum posts, for protected audio; deletion requires review and three confirmations. |
+| `/cleanup-audio status` | Reopens your active cleanup progress or review, or shows your last in-memory cleanup summary. |
 
 Role and channel options use Discord's native picker. To edit a blocked phrase or its display name, use the dashboard.
+All supported audio formats are protected by default. Excluding a format affects live moderation and future cleanup scans; newly supported formats are protected unless explicitly excluded.
 
 ## Setup and running
 

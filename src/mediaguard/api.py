@@ -5,10 +5,11 @@ from urllib.parse import urlsplit
 from fastapi.staticfiles import StaticFiles
 from .runtime import Runtime
 from .configuration import (ConfigurationError, delete_phrase, discord_id,
-                            save_phrase, save_protection as save_guild_protection)
+                            save_phrase, save_protection as save_guild_protection,
+                            AUDIO_FORMATS)
 
 
-MEDIA_TYPES = ["MP3", "WAV", "FLAC", "Ogg Opus", "Ogg Vorbis", "M4A"]
+MEDIA_TYPES = list(AUDIO_FORMATS.values())
 def _id(value):
     try:
         return discord_id(value)

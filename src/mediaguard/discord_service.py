@@ -9,6 +9,7 @@ from discord import AllowedMentions, HTTPException, MessageReferenceType
 
 from .activity import Activity
 from .detection_notice import detection_embed, unresolved_embed
+from .configuration import actionable_match
 from .embed_phrases import match_embeds
 from .attachments import (
     InspectionResult,
@@ -114,6 +115,8 @@ class DiscordService:
         self._ready_at = None
         self._reconnects = 0
         self._attempted_messages = {}
+        self._historical_cleanups = {}
+        self._historical_cleanup_results = {}
 
     def _reserve_attempt(self, message_id):
         now = time.monotonic()
@@ -176,7 +179,8 @@ class DiscordService:
         self.activity.record("Discord", "gateway_resumed")
 
     async def inspect_message(
-        self, message, bot_user_id=None, embed_rules=(), embed_only=False, inspect_audio=True
+        self, message, bot_user_id=None, embed_rules=(), embed_only=False, inspect_audio=True,
+        settings=None
     ) -> tuple[InspectionResult, ...]:
         if message.guild is None or (bot_user_id is not None and message.author.id == bot_user_id):
             return ()
@@ -208,7 +212,8 @@ class DiscordService:
                 )
 
         if embed_rules:
-            if not any(result.status is Status.MATCH for result in results):
+            if not any(actionable_match(result, settings) if settings else result.status is Status.MATCH
+                       for result in results):
                 embed_match = match_embeds(message.embeds, forwarded_embeds, embed_rules)
                 if embed_match:
                     results.append(embed_match)
@@ -227,16 +232,19 @@ class DiscordService:
             return ()
         rules = self.database.embed_rules(message.guild.id, enabled_only=True) if settings and settings["enabled"] and bot_user_id is not None else ()
         exempt = bool(settings) and _has_exempt_role(message.author, settings["exempt_role_ids"])
-        results = await self.inspect_message(message, bot_user_id, rules, embed_only, not exempt)
+        results = await self.inspect_message(message, bot_user_id, rules, embed_only, not exempt, settings)
         if not settings or not settings["enabled"]:
             return results
-        match = next((result for result in results if result.status is Status.MATCH), None)
+        match = next((result for result in results if actionable_match(result, settings)), None)
         if match is None:
             await self._report_unresolved(message, results, settings)
             return results
 
         settings = self.database.protection_for(message.guild.id, self.config)
         if not settings["enabled"]:
+            return results
+        match = next((result for result in results if actionable_match(result, settings)), None)
+        if match is None:
             return results
         if not self._reserve_attempt(message.id):
             return results
