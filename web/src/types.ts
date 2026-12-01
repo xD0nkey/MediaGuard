@@ -41,6 +41,7 @@ export type Protection = {
   exempt_role_ids: string[];
   unresolved_action: UnresolvedAction;
   moderation_mode: ModerationMode;
+  filename_protection_enabled: boolean;
   media_types: string[];
 };
 
@@ -61,6 +62,18 @@ export type EmbedRule = {
   name: string;
   phrase: string;
   enabled: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type FilenameMatchMode = "contains" | "whole_word";
+
+export type FilenameRule = {
+  rule_id: string;
+  guild_id: string;
+  phrase: string;
+  enabled: boolean;
+  match_mode: FilenameMatchMode;
   created_at: string;
   updated_at: string;
 };

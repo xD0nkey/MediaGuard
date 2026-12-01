@@ -69,3 +69,46 @@ def match_embeds(ordinary, forwarded, rules):
                 return InspectionResult(Status.MATCH, "blocked_embed_phrase", source,
                                         rule_id=rule["rule_id"], rule_name=rule["name"])
     return None
+
+
+FILENAME_SEPARATORS = re.compile(r"[\s._\-]+")
+FILENAME_MATCH_LIMIT = 10
+
+
+def normalize_filename(value: str) -> str:
+    text = unicodedata.normalize("NFKC", value).casefold()
+    text = "".join(char for char in text if unicodedata.category(char) not in {"Cf", "Cc"})
+    return FILENAME_SEPARATORS.sub(" ", text).strip()
+
+
+def _filename_rule_matches(text, rule):
+    if rule.get("match_mode") == "contains":
+        return rule["normalized_phrase"] in text
+    return _contains(text, rule["normalized_phrase"])
+
+
+def match_filenames(candidates, rules):
+    if not rules:
+        return None
+    matches = []
+    seen = set()
+    forwarded_source = None
+    for display, label, forwarded in candidates:
+        if not isinstance(display, str) or not display or len(display) > 1024:
+            continue
+        text = normalize_filename(display)
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        rule = next((item for item in rules if _filename_rule_matches(text, item)), None)
+        if rule is None:
+            continue
+        if forwarded_source is None:
+            forwarded_source = forwarded
+        if len(matches) < FILENAME_MATCH_LIMIT:
+            matches.append((display, rule["phrase"], rule.get("match_mode") or "whole_word", label))
+    if not matches:
+        return None
+    return InspectionResult(Status.MATCH, "blocked_filename",
+                            "forwarded_filename" if forwarded_source else "filename",
+                            filename=matches[0][0], filename_matches=tuple(matches))

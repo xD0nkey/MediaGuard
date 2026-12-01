@@ -518,3 +518,42 @@ input[type="checkbox"] {
     flex-wrap: wrap;
   }
 }
+
+.rules-filter,
+.import-text textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--input);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: 13px;
+}
+.rules-filter {
+  margin-top: 10px;
+}
+.import-text {
+  display: grid;
+  gap: 6px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 600;
+}
+.import-text textarea {
+  resize: vertical;
+  font-weight: 400;
+}
+.import-preview,
+.import-invalid {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.import-invalid {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--destructive);
+}

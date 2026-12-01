@@ -128,7 +128,7 @@ def test_detection_history_route_and_table_are_absent_on_new_install(tmp_path):
         assert client.get("/api/detections").status_code == 404
     with app.database.connect() as connection:
         names = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert names == {"schema_migrations", "guild_protection", "blocked_embed_phrases"}
+    assert names == {"schema_migrations", "guild_protection", "blocked_embed_phrases", "blocked_filename_phrases"}
 
 
 def test_legacy_global_config_is_default_until_guild_override(tmp_path):

@@ -77,7 +77,7 @@ def test_tree_declares_manage_guild_and_guild_only(command_app):
     assert {group.name for group in client.tree.get_commands()} == {
         "protection", "protection-channels", "exempt-role", "moderation-mode",
         "detection-notifications", "detection-channel", "unconfirmed", "blocked-phrase", "cleanup-audio",
-        "audio-formats",
+        "audio-formats", "filename-protection", "blocked-filename",
     }
     assert all(group.default_permissions.manage_guild and group.guild_only
                for group in client.tree.get_commands())
@@ -309,7 +309,7 @@ def test_auto_delete_confirmation_binding_cancel_and_stale_config(command_app):
     assert settings(app) == {"enabled": False, "channel_ids": (11,), "notifications_enabled": True,
                              "detection_channel_id": 13, "exempt_role_ids": (70,),
                              "unresolved_action": "report", "moderation_mode": "auto_delete",
-                             "excluded_audio_formats": ()}
+                             "excluded_audio_formats": (), "filename_protection_enabled": False}
     app.database.save_protection(1, False, [11], True, 13, (70,), "report", "warn_only")
     second = Interaction(guild)
     invoke(client, "moderation-mode", "auto-delete", second)

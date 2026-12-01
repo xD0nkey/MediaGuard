@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "./components/ui/button";
 import { Switch } from "./components/ui/switch";
+import PhraseImport from "./PhraseImport";
 import type { EmbedRule } from "./types";
 
 type Draft = Pick<EmbedRule, "name" | "phrase" | "enabled"> & {
@@ -26,6 +27,9 @@ export default function EmbedRules({
   const [draft, setDraft] = useState<Draft | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [feedback, setFeedback] = useState("");
+  const [importing, setImporting] = useState(false);
+  const [reload, setReload] = useState(0);
+  const [query, setQuery] = useState("");
   const activeGuild = useRef(guildId);
   activeGuild.current = guildId;
 
@@ -54,7 +58,7 @@ export default function EmbedRules({
         }
       });
     return () => controller.abort();
-  }, [guildId]);
+  }, [guildId, reload]);
 
   async function persist(value: Draft) {
     const response = await fetch(
@@ -162,7 +166,7 @@ export default function EmbedRules({
             !backendAvailable ||
             busy ||
             loading ||
-            rules.length >= 50 ||
+            rules.length >= 500 ||
             draft !== null
           }
           onClick={() => {
@@ -172,78 +176,113 @@ export default function EmbedRules({
         >
           Add phrase
         </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={!backendAvailable || loading || importing}
+          onClick={() => setImporting(true)}
+        >
+          Import
+        </Button>
       </div>
+      {importing && (
+        <PhraseImport
+          key={guildId}
+          destination="embed"
+          guildId={guildId}
+          backendAvailable={backendAvailable}
+          onClose={() => setImporting(false)}
+          onImported={() => setReload((value) => value + 1)}
+        />
+      )}
       <p className="rules-intro">
         Phrases matched in Discord embed text.
         {!protectionEnabled && " Protection is currently off."}
       </p>
+      {rules.length > 10 && (
+        <input
+          className="rules-filter"
+          type="search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Filter phrases"
+          aria-label="Filter phrases"
+        />
+      )}
       {loading ? (
         <p className="rules-state">Loading blocked phrases…</p>
       ) : !rules.length && !draft ? (
         <p className="rules-state">No blocked phrases configured.</p>
       ) : (
         <div className="rules-list">
-          {rules.map((item) => (
-            <div className="rule-row" key={item.rule_id}>
-              <div className="rule-copy">
-                <strong>{item.name}</strong>
-                <span>“{item.phrase}”</span>
+          {rules
+            .filter((item) =>
+              `${item.name} ${item.phrase}`
+                .toLowerCase()
+                .includes(query.trim().toLowerCase()),
+            )
+            .map((item) => (
+              <div className="rule-row" key={item.rule_id}>
+                <div className="rule-copy">
+                  <strong>{item.name}</strong>
+                  <span>“{item.phrase}”</span>
+                </div>
+                {deleting === item.rule_id ? (
+                  <div className="rule-actions">
+                    <span>Delete this phrase?</span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setDeleting(null)}
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={!backendAvailable || busy}
+                      onClick={() => void remove(item.rule_id)}
+                    >
+                      Delete
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="rule-actions">
+                    <Switch
+                      aria-label={`${item.enabled ? "Disable" : "Enable"} ${item.name}`}
+                      checked={item.enabled}
+                      disabled={!backendAvailable || busy}
+                      onCheckedChange={(enabled) => void toggle(item, enabled)}
+                    />
+                    <span>{item.enabled ? "Enabled" : "Disabled"}</span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={!backendAvailable || busy || draft !== null}
+                      onClick={() => {
+                        setDraft(item);
+                        setFeedback("");
+                      }}
+                    >
+                      Edit
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={!backendAvailable || busy || draft !== null}
+                      onClick={() => setDeleting(item.rule_id)}
+                    >
+                      Delete
+                    </Button>
+                  </div>
+                )}
               </div>
-              {deleting === item.rule_id ? (
-                <div className="rule-actions">
-                  <span>Delete this phrase?</span>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setDeleting(null)}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={!backendAvailable || busy}
-                    onClick={() => void remove(item.rule_id)}
-                  >
-                    Delete
-                  </Button>
-                </div>
-              ) : (
-                <div className="rule-actions">
-                  <Switch
-                    aria-label={`${item.enabled ? "Disable" : "Enable"} ${item.name}`}
-                    checked={item.enabled}
-                    disabled={!backendAvailable || busy}
-                    onCheckedChange={(enabled) => void toggle(item, enabled)}
-                  />
-                  <span>{item.enabled ? "Enabled" : "Disabled"}</span>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={!backendAvailable || busy || draft !== null}
-                    onClick={() => {
-                      setDraft(item);
-                      setFeedback("");
-                    }}
-                  >
-                    Edit
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={!backendAvailable || busy || draft !== null}
-                    onClick={() => setDeleting(item.rule_id)}
-                  >
-                    Delete
-                  </Button>
-                </div>
-              )}
-            </div>
-          ))}
+            ))}
         </div>
       )}
       {draft && (

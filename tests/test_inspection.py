@@ -296,7 +296,8 @@ def test_no_body_or_attachment_content_is_logged_or_persisted(tmp_path):
     assert "private phrase" not in activity
     assert "private-name" not in activity
     with runtime.database.connect() as connection:
-        assert {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")} == {"schema_migrations", "guild_protection", "blocked_embed_phrases"}
+        assert {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")} == {"schema_migrations", "guild_protection", "blocked_embed_phrases",
+                                                                                                              "blocked_filename_phrases"}
     runtime.stop()
 
 

@@ -29,7 +29,7 @@ def test_migration_idempotent(tmp_path):
     db.migrate()
     db.migrate()
     with db.connect() as connection:
-        assert connection.execute("SELECT count(*) FROM schema_migrations").fetchone()[0] == 7
+        assert connection.execute("SELECT count(*) FROM schema_migrations").fetchone()[0] == 10
 
 
 def test_legacy_attachment_size_setting_is_ignored(tmp_path):

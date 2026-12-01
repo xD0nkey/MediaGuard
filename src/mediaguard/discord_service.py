@@ -10,7 +10,8 @@ from discord import AllowedMentions, HTTPException, MessageReferenceType
 from .activity import Activity
 from .detection_notice import detection_embed, unresolved_embed
 from .configuration import actionable_match
-from .embed_phrases import match_embeds
+from .embed_phrases import match_embeds, match_filenames
+from .filename_sources import filename_candidates, references_attachment
 from .attachments import (
     InspectionResult,
     Status,
@@ -77,8 +78,8 @@ def make_client(service):
             except Exception:
                 service.activity.record("Error", "discord_intake_error")
 
-        async def on_message_edit(self, _before, after):
-            if not after.embeds:
+        async def on_message_edit(self, before, after):
+            if not after.embeds and not (after.content != before.content and references_attachment(after.content)):
                 return
             try:
                 await service.handle_message(after, self.user.id if self.user else None, embed_only=True)
@@ -180,7 +181,7 @@ class DiscordService:
 
     async def inspect_message(
         self, message, bot_user_id=None, embed_rules=(), embed_only=False, inspect_audio=True,
-        settings=None
+        settings=None, filename_rules=()
     ) -> tuple[InspectionResult, ...]:
         if message.guild is None or (bot_user_id is not None and message.author.id == bot_user_id):
             return ()
@@ -204,6 +205,11 @@ class DiscordService:
                     results.append(
                         InspectionResult(Status.UNAVAILABLE, "forward_media_metadata_unavailable", "forward")
                     )
+
+        filename_match = match_filenames(filename_candidates(message), filename_rules) if filename_rules else None
+        if filename_match:
+            results.append(filename_match)
+            attachments = []
 
         for attachment, source in attachments:
             async with self._inspection_slots:
@@ -232,7 +238,11 @@ class DiscordService:
             return ()
         rules = self.database.embed_rules(message.guild.id, enabled_only=True) if settings and settings["enabled"] and bot_user_id is not None else ()
         exempt = bool(settings) and _has_exempt_role(message.author, settings["exempt_role_ids"])
-        results = await self.inspect_message(message, bot_user_id, rules, embed_only, not exempt, settings)
+        filename_rules = (self.database.filename_rules(message.guild.id, enabled_only=True)
+                          if settings and settings["enabled"] and bot_user_id is not None
+                          and settings.get("filename_protection_enabled") and not exempt else ())
+        results = await self.inspect_message(message, bot_user_id, rules, embed_only, not exempt, settings,
+                                             filename_rules)
         if not settings or not settings["enabled"]:
             return results
         match = next((result for result in results if actionable_match(result, settings)), None)

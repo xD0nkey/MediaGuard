@@ -1,7 +1,7 @@
 import sqlite3
 import uuid
 
-from .embed_phrases import normalize
+from .embed_phrases import normalize, normalize_filename
 from .attachments import Status
 
 
@@ -9,6 +9,7 @@ PROTECTION_FIELDS = {"guild_id", "enabled", "channel_ids", "notifications_enable
                      "detection_channel_id", "exempt_role_ids", "unresolved_action", "moderation_mode"}
 UNRESOLVED_ACTIONS = {"allow", "report"}
 MODERATION_MODES = {"warn_only", "auto_delete"}
+FILENAME_MATCH_MODES = {"contains": "Contains", "whole_word": "Whole Word"}
 AUDIO_FORMATS = {"mp3": "MP3", "wav": "WAV", "flac": "FLAC", "opus": "Ogg Opus",
                  "ogg-vorbis": "Ogg Vorbis", "m4a": "M4A"}
 
@@ -23,8 +24,11 @@ def enabled_audio_formats(settings):
 
 
 def actionable_match(result, settings):
-    return (result.status is Status.MATCH
-            and (result.media_type is None or result.media_type in enabled_audio_formats(settings)))
+    if result.status is not Status.MATCH:
+        return False
+    if result.reason == "blocked_filename":
+        return bool(settings.get("filename_protection_enabled"))
+    return result.media_type is None or result.media_type in enabled_audio_formats(settings)
 
 
 def save_audio_formats(database, config, guild_id, enabled):
@@ -172,4 +176,89 @@ def phrase_by_text(database, guild_id, phrase):
 def set_phrase_enabled(database, guild_id, rule_id, enabled):
     with database.mutation_lock:
         if type(enabled) is not bool or not database.set_embed_rule_enabled(guild_id, rule_id, enabled):
+            raise ConfigurationError("Rule unavailable")
+
+
+def save_filename_protection(database, config, guild_id, enabled):
+    if type(enabled) is not bool:
+        raise ConfigurationError("Invalid filename protection state")
+    with database.mutation_lock:
+        database.save_filename_protection(guild_id, enabled, config)
+        return database.protection_for(guild_id, config)
+
+
+def validate_match_mode(match_mode):
+    if not isinstance(match_mode, str) or match_mode not in FILENAME_MATCH_MODES:
+        raise ConfigurationError("Invalid match mode")
+    return match_mode
+
+
+def validate_filename_phrase(phrase, enabled):
+    if not isinstance(phrase, str) or not 1 <= len(phrase.strip()) <= 160 or type(enabled) is not bool:
+        raise ConfigurationError("Invalid filename phrase")
+    phrase = phrase.strip()
+    normalized = normalize_filename(phrase)
+    if not normalized or not any(char.isalnum() for char in normalized):
+        raise ConfigurationError("Invalid filename phrase")
+    return phrase, normalized
+
+
+def _filename_rule(database, guild_id, rule_id):
+    rule = next((item for item in database.filename_rules(guild_id) if item["rule_id"] == rule_id), None)
+    if rule is None:
+        raise ConfigurationError("Rule unavailable")
+    return rule
+
+
+def save_filename_phrase(database, guild_id, phrase, enabled, rule_id=None, match_mode=None):
+    phrase, normalized = validate_filename_phrase(phrase, enabled)
+    if match_mode is not None:
+        validate_match_mode(match_mode)
+    with database.mutation_lock:
+        try:
+            if rule_id is None:
+                rule_id = uuid.uuid4().hex
+                database.create_filename_rule(guild_id, rule_id, phrase, normalized, enabled,
+                                              match_mode or "contains")
+            else:
+                existing = _filename_rule(database, guild_id, rule_id)
+                if not database.update_filename_rule(guild_id, rule_id, phrase, normalized, enabled,
+                                                     match_mode or existing["match_mode"]):
+                    raise ConfigurationError("Rule unavailable")
+        except sqlite3.IntegrityError:
+            raise ConfigurationError("Filename phrase already exists in this server") from None
+        except ConfigurationError:
+            raise
+        except ValueError as error:
+            raise ConfigurationError(str(error)) from None
+        return _filename_rule(database, guild_id, rule_id)
+
+
+def filename_phrase_by_text(database, guild_id, phrase):
+    if not isinstance(phrase, str):
+        raise ConfigurationError("Rule unavailable")
+    normalized = normalize_filename(phrase)
+    rule = next((item for item in database.filename_rules(guild_id)
+                 if item["normalized_phrase"] == normalized), None)
+    if rule is None:
+        raise ConfigurationError("Rule unavailable")
+    return rule
+
+
+def set_filename_phrase_enabled(database, guild_id, rule_id, enabled):
+    with database.mutation_lock:
+        rule = _filename_rule(database, guild_id, rule_id)
+        return save_filename_phrase(database, guild_id, rule["phrase"], enabled, rule_id)
+
+
+def set_filename_phrase_match(database, guild_id, rule_id, match_mode):
+    validate_match_mode(match_mode)
+    with database.mutation_lock:
+        rule = _filename_rule(database, guild_id, rule_id)
+        return save_filename_phrase(database, guild_id, rule["phrase"], bool(rule["enabled"]), rule_id, match_mode)
+
+
+def delete_filename_phrase(database, guild_id, rule_id):
+    with database.mutation_lock:
+        if not database.delete_filename_rule(guild_id, rule_id):
             raise ConfigurationError("Rule unavailable")

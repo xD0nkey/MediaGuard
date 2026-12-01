@@ -17,6 +17,7 @@ import type {
   UnresolvedAction,
 } from "./types";
 import EmbedRules from "./EmbedRules";
+import FilenameProtection from "./FilenameProtection";
 
 function draftOf(value: Protection): ProtectionDraft {
   return {
@@ -394,11 +395,11 @@ export default function ProtectionPage({
                 <div className="setting-row channel-setting">
                   <div>
                     <strong id="exempt-roles-label">
-                      Exempt roles (audio only)
+                      Exempt roles (audio and filenames)
                     </strong>
                     <p>
-                      Audio from members with these roles is not deleted.
-                      Blocked embed phrases still apply.
+                      Audio and filename matches from members with these roles
+                      are not moderated. Blocked embed phrases still apply.
                     </p>
                   </div>
                 </div>
@@ -606,6 +607,14 @@ export default function ProtectionPage({
               </Button>
             </div>
           </form>
+          <FilenameProtection
+            key={guildId}
+            guildId={guildId}
+            initialEnabled={saved.filename_protection_enabled}
+            protectionEnabled={saved.enabled}
+            moderationMode={saved.moderation_mode}
+            backendAvailable={backendAvailable}
+          />
           <EmbedRules
             guildId={guildId}
             protectionEnabled={draft.enabled}

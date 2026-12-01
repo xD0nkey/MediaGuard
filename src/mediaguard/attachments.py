@@ -32,6 +32,7 @@ class InspectionResult:
     media_type: str | None = None
     rule_id: str | None = None
     rule_name: str | None = None
+    filename_matches: tuple = ()
 
     @property
     def inspection_complete(self) -> bool:

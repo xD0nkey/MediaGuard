@@ -1,8 +1,10 @@
 import discord
 from discord import app_commands
 
-from .configuration import (ConfigurationError, change_protection, delete_phrase,
-                            phrase_by_text, save_phrase, set_phrase_enabled)
+from .configuration import (FILENAME_MATCH_MODES, ConfigurationError, change_protection,
+                            delete_filename_phrase, delete_phrase, filename_phrase_by_text, phrase_by_text,
+                            save_filename_phrase, save_filename_protection, save_phrase,
+                            set_filename_phrase_enabled, set_filename_phrase_match, set_phrase_enabled)
 from .cleanup_commands import register_cleanup_commands
 from .audio_format_commands import register_audio_format_commands
 
@@ -90,7 +92,35 @@ def _role_text(guild, ids):
     return ", ".join(labels)
 
 
-def _status(guild, settings, rule_count):
+def _filename_status(settings, filename_rules):
+    active = sum(1 for rule in filename_rules if rule["enabled"])
+    if not settings.get("filename_protection_enabled"):
+        return "Disabled"
+    if not active:
+        return "Enabled, but no active filename phrases"
+    state = f"Enabled ({active} active phrase{'s' if active != 1 else ''})"
+    return state if settings["enabled"] else f"{state}, inactive while protection is disabled"
+
+
+def _paged(title, lines, page, budget=1800):
+    pages = []
+    current = []
+    size = 0
+    for line in lines or ["None"]:
+        line = line[:400]
+        if current and size + len(line) + 1 > budget:
+            pages.append(current)
+            current, size = [], 0
+        current.append(line)
+        size += len(line) + 1
+    pages.append(current)
+    index = min(max(page or 1, 1), len(pages))
+    heading = title if len(pages) == 1 else f"{title[:-1]} (page {index} of {len(pages)}):"
+    footer = f"\nUse page:{index + 1} to see more." if index < len(pages) else ""
+    return (heading + "\n" + "\n".join(pages[index - 1]) + footer)[:1950]
+
+
+def _status(guild, settings, rule_count, filename_rules=()):
     detection = guild.get_channel(settings["detection_channel_id"]) if settings["detection_channel_id"] else None
     return "\n".join((
         f"Protection: {'Enabled' if settings['enabled'] else 'Disabled'}",
@@ -99,8 +129,9 @@ def _status(guild, settings, rule_count):
         f"Detection notifications: {'Enabled' if settings['notifications_enabled'] else 'Disabled'}",
         f"Detection channel: {detection.mention if detection else 'Not configured or unavailable'}",
         f"Unconfirmed audio: {settings['unresolved_action'].title()}",
-        f"Exempt roles (audio only): {_role_text(guild, settings['exempt_role_ids'])}",
+        f"Exempt roles (audio and filenames): {_role_text(guild, settings['exempt_role_ids'])}",
         f"Blocked embed phrases: {rule_count}",
+        f"Filename protection: {_filename_status(settings, filename_rules)}",
     ))[:1900]
 
 
@@ -174,7 +205,8 @@ def register_commands(tree, service):
             return
         try:
             count = len(service.database.embed_rules(interaction.guild.id))
-            await _send(interaction, _status(interaction.guild, settings, count))
+            filename_rules = service.database.filename_rules(interaction.guild.id)
+            await _send(interaction, _status(interaction.guild, settings, count, filename_rules))
         except Exception:
             service.activity.record("Error", "discord_command_failed")
             await _send(interaction, "Could not load MediaGuard settings.")
@@ -245,7 +277,7 @@ def register_commands(tree, service):
     async def roles_list(interaction: discord.Interaction):
         settings = await _settings(interaction, service)
         if settings is not None:
-            await _send(interaction, f"Exempt roles (audio only): {_role_text(interaction.guild, settings['exempt_role_ids'])}"[:1900])
+            await _send(interaction, f"Exempt roles (audio and filenames): {_role_text(interaction.guild, settings['exempt_role_ids'])}"[:1900])
 
     modes = group("moderation-mode", "Choose how MediaGuard handles matches")
 
@@ -349,15 +381,141 @@ def register_commands(tree, service):
         await phrase_action(interaction, "disable", phrase)
 
     @phrases.command(name="list", description="Show blocked embed phrases")
-    async def phrases_list(interaction: discord.Interaction):
+    @app_commands.describe(page="Page number for long lists")
+    async def phrases_list(interaction: discord.Interaction, page: app_commands.Range[int, 1, 500] = 1):
         if not await _authorized(interaction):
             return
         try:
             rules = service.database.embed_rules(interaction.guild_id)
             lines = [f"{index}. {rule['phrase']} ({'enabled' if rule['enabled'] else 'disabled'})"
                      for index, rule in enumerate(rules, 1)]
-            output = "Blocked embed phrases:\n" + ("\n".join(lines) if lines else "None")
-            await _send(interaction, output[:1900])
+            await _send(interaction, _paged("Blocked embed phrases:", lines, page))
         except Exception:
             service.activity.record("Error", "discord_command_failed")
             await _send(interaction, "Could not load blocked phrases.")
+
+    register_filename_commands(group, service)
+
+
+MATCH_CHOICES = [app_commands.Choice(name=label, value=value) for value, label in FILENAME_MATCH_MODES.items()]
+
+
+def register_filename_commands(group, service):
+    filename_protection = group("filename-protection", "Check attachment filenames for prohibited phrases")
+
+    async def set_filename_protection(interaction, enabled):
+        if not await _authorized(interaction):
+            return
+        try:
+            save_filename_protection(service.database, service.config, interaction.guild_id, enabled)
+        except ConfigurationError as error:
+            await _send(interaction, str(error))
+            return
+        except Exception:
+            service.activity.record("Error", "discord_command_failed")
+            await _send(interaction, "Could not update MediaGuard settings.")
+            return
+        service.activity.record("Discord", "filename_protection_saved")
+        await _send(interaction, f"Filename protection {'enabled' if enabled else 'disabled'}.")
+
+    @filename_protection.command(name="enable", description="Enable attachment filename protection")
+    async def filename_enable(interaction: discord.Interaction):
+        await set_filename_protection(interaction, True)
+
+    @filename_protection.command(name="disable", description="Disable attachment filename protection")
+    async def filename_disable(interaction: discord.Interaction):
+        await set_filename_protection(interaction, False)
+
+    @filename_protection.command(name="status", description="Show attachment filename protection status")
+    async def filename_status(interaction: discord.Interaction):
+        settings = await _settings(interaction, service)
+        if settings is None:
+            return
+        try:
+            rules = service.database.filename_rules(interaction.guild_id)
+        except Exception:
+            service.activity.record("Error", "discord_command_failed")
+            await _send(interaction, "Could not load MediaGuard settings.")
+            return
+        await _send(interaction, "\n".join((
+            f"Filename protection: {_filename_status(settings, rules)}",
+            f"Configured filename phrases: {len(rules)}",
+            f"Moderation mode: {'Warn / Log Only' if settings['moderation_mode'] == 'warn_only' else 'Auto Delete'}",
+            "Applies to all attachment types and checks filenames only; attachments are not downloaded.",
+        )))
+
+    phrases = group("blocked-filename", "Configure phrases blocked in attachment filenames")
+
+    async def filename_action(interaction, action, phrase, match_mode=None):
+        if not await _authorized(interaction):
+            return
+        try:
+            if action == "add":
+                rule = save_filename_phrase(service.database, interaction.guild_id, phrase, True,
+                                            match_mode=match_mode or "contains")
+                confirmation = f"Filename phrase added with {FILENAME_MATCH_MODES[rule['match_mode']]} matching."
+            elif action == "match":
+                with service.database.mutation_lock:
+                    rule = filename_phrase_by_text(service.database, interaction.guild_id, phrase)
+                    set_filename_phrase_match(service.database, interaction.guild_id, rule["rule_id"], match_mode)
+                confirmation = f"Filename phrase now uses {FILENAME_MATCH_MODES[match_mode]} matching."
+            else:
+                with service.database.mutation_lock:
+                    rule = filename_phrase_by_text(service.database, interaction.guild_id, phrase)
+                    if action == "remove":
+                        delete_filename_phrase(service.database, interaction.guild_id, rule["rule_id"])
+                        confirmation = "Filename phrase removed."
+                    else:
+                        set_filename_phrase_enabled(service.database, interaction.guild_id, rule["rule_id"],
+                                                    action == "enable")
+                        confirmation = f"Filename phrase {'enabled' if action == 'enable' else 'disabled'}."
+        except ConfigurationError as error:
+            await _send(interaction, str(error))
+            return
+        except Exception:
+            service.activity.record("Error", "discord_command_failed")
+            await _send(interaction, "Could not update filename phrases.")
+            return
+        service.activity.record("Discord", "filename_rule_saved")
+        await _send(interaction, confirmation)
+
+    @phrases.command(name="add", description="Block a word or phrase in attachment filenames (default: Contains)")
+    @app_commands.describe(match="Contains also matches inside longer words, which can cause false positives")
+    @app_commands.choices(match=MATCH_CHOICES)
+    async def filename_add(interaction: discord.Interaction, phrase: str,
+                           match: app_commands.Choice[str] | None = None):
+        await filename_action(interaction, "add", phrase, match.value if match else None)
+
+    @phrases.command(name="set-match", description="Change how an existing filename phrase is matched")
+    @app_commands.describe(match="Contains matches inside longer words; Whole Word matches complete words only")
+    @app_commands.choices(match=MATCH_CHOICES)
+    async def filename_set_match(interaction: discord.Interaction, phrase: str, match: app_commands.Choice[str]):
+        await filename_action(interaction, "match", phrase, match.value)
+
+    @phrases.command(name="remove", description="Remove a blocked filename phrase")
+    async def filename_remove(interaction: discord.Interaction, phrase: str):
+        await filename_action(interaction, "remove", phrase)
+
+    @phrases.command(name="enable", description="Enable an existing blocked filename phrase")
+    async def filename_phrase_enable(interaction: discord.Interaction, phrase: str):
+        await filename_action(interaction, "enable", phrase)
+
+    @phrases.command(name="disable", description="Disable an existing blocked filename phrase")
+    async def filename_phrase_disable(interaction: discord.Interaction, phrase: str):
+        await filename_action(interaction, "disable", phrase)
+
+    @phrases.command(name="list", description="Show blocked filename phrases")
+    @app_commands.describe(page="Page number for long lists")
+    async def filename_list(interaction: discord.Interaction, page: app_commands.Range[int, 1, 500] = 1):
+        if not await _authorized(interaction):
+            return
+        try:
+            rules = service.database.filename_rules(interaction.guild_id)
+        except Exception:
+            service.activity.record("Error", "discord_command_failed")
+            await _send(interaction, "Could not load filename phrases.")
+            return
+        lines = [f"{index}. {discord.utils.escape_markdown(rule['phrase'])} "
+                 f"({'enabled' if rule['enabled'] else 'disabled'}, {FILENAME_MATCH_MODES[rule['match_mode']]})"
+                 for index, rule in enumerate(rules, 1)]
+        await _send(interaction, _paged("Blocked filename phrases:", lines, page))
